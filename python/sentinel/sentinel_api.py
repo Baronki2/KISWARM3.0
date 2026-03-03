@@ -1684,44 +1684,44 @@ def gov_stats():
 
 def _get_td3():
     if not hasattr(app, "_td3"):
-        from .td3_controller import TD3IndustrialController
+        from sentinel.td3_controller import TD3IndustrialController
         app._td3 = TD3IndustrialController(state_dim=256)
     return app._td3
 
 def _get_ast_parser():
     if not hasattr(app, "_ast_parser"):
-        from .ast_parser import IEC61131ASTParser
+        from sentinel.ast_parser import IEC61131ASTParser
         app._ast_parser = IEC61131ASTParser()
     return app._ast_parser
 
 def _get_ext_physics():
     if not hasattr(app, "_ext_physics"):
-        from .extended_physics import ExtendedPhysicsTwin, FaultConfig
+        from sentinel.extended_physics import ExtendedPhysicsTwin, FaultConfig
         app._ext_physics = ExtendedPhysicsTwin()
         app._FaultConfig = FaultConfig
     return app._ext_physics
 
 def _get_vmware():
     if not hasattr(app, "_vmware"):
-        from .vmware_orchestrator import VMwareOrchestrator
+        from sentinel.vmware_orchestrator import VMwareOrchestrator
         app._vmware = VMwareOrchestrator()
     return app._vmware
 
 def _get_formal():
     if not hasattr(app, "_formal"):
-        from .formal_verification import FormalVerificationEngine
+        from sentinel.formal_verification import FormalVerificationEngine
         app._formal = FormalVerificationEngine()
     return app._formal
 
 def _get_byzantine():
     if not hasattr(app, "_byzantine"):
-        from .byzantine_aggregator import ByzantineFederatedAggregator
+        from sentinel.byzantine_aggregator import ByzantineFederatedAggregator
         app._byzantine = ByzantineFederatedAggregator(f_tolerance=1)
     return app._byzantine
 
 def _get_governance():
     if not hasattr(app, "_governance"):
-        from .mutation_governance import MutationGovernanceEngine
+        from sentinel.mutation_governance import MutationGovernanceEngine
         app._governance = MutationGovernanceEngine()
     return app._governance
 # ── Extended Physics Twin ─────────────────────────────────────────────────────
@@ -1968,7 +1968,7 @@ def federated_aggregate():
     """POST /federated/aggregate — Byzantine-tolerant gradient aggregation"""
     data = request.get_json() or {}
     try:
-        from .byzantine_aggregator import SiteUpdate
+        from sentinel.byzantine_aggregator import SiteUpdate
         updates = []
         for u in data.get("updates", []):
             updates.append(SiteUpdate(
@@ -2114,83 +2114,6 @@ import time as _time_mod
 time = _time_mod
 
 
-# ERROR HANDLERS
-# ═══════════════════════════════════════════════════════════════════════════════
-
-@app.errorhandler(404)
-def not_found(_):
-    return jsonify({
-        "status":  "error",
-        "error":   "Endpoint not found",
-        "version": "4.1",
-        "modules": {
-            "v2.1 Sentinel Intelligence (6 modules, 17 endpoints)": [
-                "POST /sentinel/extract", "POST /sentinel/debate",
-                "GET  /sentinel/search",  "GET  /sentinel/status",
-                "POST /firewall/scan",
-                "GET  /decay/scan", "GET  /decay/record/<hash_id>", "POST /decay/revalidate",
-                "GET  /ledger/status", "GET  /ledger/verify", "GET  /ledger/proof/<hash_id>",
-                "POST /conflict/analyze", "POST /conflict/quick",
-                "GET  /tracker/leaderboard", "GET  /tracker/model/<n>",
-                "POST /tracker/validate", "POST /guard/assess",
-            ],
-            "v3.0 Industrial AI (4 modules, 13 endpoints)": [
-                "POST /fuzzy/classify",  "POST /fuzzy/update",
-                "POST /fuzzy/tune",      "GET  /fuzzy/stats",
-                "POST /rl/act",          "POST /rl/learn",   "GET  /rl/stats",
-                "POST /twin/evaluate",   "GET  /twin/stats",
-                "POST /mesh/share",      "POST /mesh/register",
-                "GET  /mesh/leaderboard","GET  /mesh/stats",
-            ],
-            "v4.0 CIEC Cognitive Industrial Core (6 modules, 28 endpoints)": [
-                "POST /plc/parse",             "GET  /plc/stats",
-                "POST /scada/push",            "POST /scada/ingest-history",
-                "GET  /scada/state",           "GET  /scada/anomalies",
-                "GET  /scada/stats",
-                "POST /ciec-twin/run",         "POST /ciec-twin/evaluate",
-                "GET  /ciec-twin/stats",
-                "POST /constraints/validate",  "POST /constraints/check-state",
-                "GET  /constraints/list",      "GET  /constraints/violations",
-                "GET  /constraints/stats",
-                "POST /kg/add-pid",            "POST /kg/add-failure",
-                "POST /kg/find-similar",       "POST /kg/find-by-symptoms",
-                "GET  /kg/recurring-patterns", "GET  /kg/export-bundle",
-                "POST /kg/import-bundle",      "GET  /kg/nodes",
-                "GET  /kg/stats",
-                "POST /ciec-rl/act",           "POST /ciec-rl/observe",
-                "POST /ciec-rl/update",        "GET  /ciec-rl/stats",
-            ],
-            "v4.1 Advanced CIEC (7 modules, 28 endpoints)": [
-                "POST /td3/act",               "POST /td3/observe",
-                "POST /td3/update",            "POST /td3/reward",
-                "GET  /td3/stats",
-                "POST /ast/parse",             "POST /ast/patterns",
-                "POST /ast/graphs",            "GET  /ast/stats",
-                "POST /physics/step",          "POST /physics/episode",
-                "POST /physics/evaluate-mutation","GET  /physics/stats",
-                "GET  /vmware/vms",            "POST /vmware/snapshot",
-                "POST /vmware/clone",          "POST /vmware/mutation/begin",
-                "POST /vmware/mutation/promote","GET  /vmware/audit",
-                "GET  /vmware/stats",
-                "POST /formal/lyapunov",       "POST /formal/barrier",
-                "GET  /formal/ledger",         "GET  /formal/stats",
-                "POST /federated/register",    "POST /federated/aggregate",
-                "GET  /federated/params",      "GET  /federated/anomalies",
-                "GET  /federated/leaderboard", "GET  /federated/stats",
-                "POST /governance/begin",      "POST /governance/step",
-                "POST /governance/approve",    "POST /governance/release",
-                "GET  /governance/mutation/<id>","GET  /governance/list",
-                "GET  /governance/stats",
-            ],
-        },
-        "total_endpoints": 87,
-        "system_health":   "GET /health",
-    }), 404
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-
-
 # ═══════════════════════════════════════════════════════════════════════════════
 # v4.2 — MODULE 24: EXPLAINABILITY ENGINE (XAI)
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -2200,7 +2123,7 @@ _xai_engine = None
 def _get_xai():
     global _xai_engine
     if _xai_engine is None:
-        from python.sentinel.explainability_engine import ExplainabilityEngine
+        from sentinel.explainability_engine import ExplainabilityEngine
         _xai_engine = ExplainabilityEngine()
     return _xai_engine
 
@@ -2648,48 +2571,32 @@ def thread_stats():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# 404 CATCH-ALL
+# 404 CATCH-ALL - Dynamic endpoint listing
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @app.errorhandler(404)
 def not_found(e):
+    # Dynamically list all registered endpoints
+    endpoints = []
+    for rule in app.url_map.iter_rules():
+        if rule.endpoint != 'static':
+            methods = ','.join(sorted([m for m in rule.methods if m not in ['HEAD', 'OPTIONS']]))
+            endpoints.append(f"{methods} {rule.rule}")
     return jsonify({
         "error":   "Endpoint not found",
-        "version": "4.2",
-        "total_endpoints": 133,
-        "v4.2_new": [
-            "POST /xai/explain-td3", "POST /xai/explain-formal",
-            "POST /xai/explain-governance", "POST /xai/explain",
-            "GET  /xai/ledger", "GET  /xai/stats",
-            "POST /pdm/register", "POST /pdm/ingest",
-            "GET  /pdm/rul/<id>", "GET  /pdm/schedule",
-            "POST /pdm/maintenance", "GET  /pdm/fleet", "GET  /pdm/stats",
-            "GET  /coordinator/sections", "POST /coordinator/add-section",
-            "POST /coordinator/step", "POST /coordinator/rewards",
-            "GET  /coordinator/history", "GET  /coordinator/agents",
-            "GET  /coordinator/stats",
-            "POST /sil/assess", "POST /sil/mutation-impact",
-            "GET  /sil/assessment/<id>", "GET  /sil/impact-log",
-            "GET  /sil/stats",
-            "POST /thread/node", "POST /thread/edge",
-            "GET  /thread/node/<id>", "GET  /thread/ancestors/<id>",
-            "GET  /thread/descendants/<id>", "GET  /thread/lineage/<id>",
-            "POST /thread/compliance", "GET  /thread/find",
-            "GET  /thread/stats",
-        ],
+        "version": "4.8",
+        "total_endpoints": len(endpoints),
+        "available_endpoints": sorted(endpoints)[:50],  # Show first 50
+        "hint": "See /health/check-all for full system status",
     }), 404
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# ENTRY POINT
-# ═══════════════════════════════════════════════════════════════════════════════
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # v4.3 — ICS CYBERSECURITY ENGINE + OT NETWORK MONITOR (Modules 29-30)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-from .ics_security import ICSSecurityEngine
-from .ot_network_monitor import OTNetworkMonitor
+from sentinel.ics_security import ICSSecurityEngine
+from sentinel.ot_network_monitor import OTNetworkMonitor
 
 _security = ICSSecurityEngine()
 _ot_monitor = OTNetworkMonitor()
@@ -2821,25 +2728,17 @@ def ot_get_stats():
     return jsonify(_ot_monitor.get_stats())
 
 
-if __name__ == "__main__":
-    logger.info("╔══════════════════════════════════════════════════════════════╗")
-    logger.info("║  KISWARM v4.3 — ICS Cybersecurity + OT Network Monitor     ║")
-    logger.info("║  Port: 11436  |  Modules: 30  |  Endpoints: 148           ║")
-    logger.info("╚══════════════════════════════════════════════════════════════╝")
-    app.run(host="127.0.0.1", port=11436, debug=False, threaded=True)
-
-
 # ═══════════════════════════════════════════════════════════════════════════════
 # v4.4 — SELF-HEALING SWARM AUDITOR (Modules 31-32)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-from .swarm_auditor import (
+from sentinel.swarm_auditor import (
     populate_dummy_data as _populate_dummy,
     run_audit_cycle as _run_audit_cycle,
     log_audit as _log_audit,
     PIPELINES as _PIPELINES,
 )
-from .swarm_dag import SwarmCoordinator as _SwarmCoordinator
+from sentinel.swarm_dag import SwarmCoordinator as _SwarmCoordinator
 
 # Initialise shared state
 _populate_dummy()
@@ -2863,7 +2762,7 @@ def auditor_run():
 @app.route("/auditor/logs", methods=["GET"])
 def auditor_logs():
     """Return last N audit log entries (append-only ledger)."""
-    from .swarm_auditor import _ledger
+    from sentinel.swarm_auditor import _ledger
     limit = int(request.args.get("limit", 100))
     return jsonify({"entries": _ledger.tail(limit), "total": _ledger.entry_count()})
 
@@ -2871,7 +2770,7 @@ def auditor_logs():
 @app.route("/auditor/ledger-integrity", methods=["GET"])
 def auditor_ledger_integrity():
     """Verify SHA-256 chain integrity of the audit ledger."""
-    from .swarm_auditor import _ledger
+    from sentinel.swarm_auditor import _ledger
     intact, checked = _ledger.verify_integrity()
     return jsonify({"intact": intact, "entries_checked": checked})
 
@@ -2879,7 +2778,7 @@ def auditor_ledger_integrity():
 @app.route("/auditor/pipeline/<pipeline>", methods=["GET"])
 def auditor_pipeline_status(pipeline):
     """Load and return current DAG state for one pipeline."""
-    from .swarm_auditor import load_pipeline_dag
+    from sentinel.swarm_auditor import load_pipeline_dag
     if pipeline not in _PIPELINES:
         return jsonify({"error": f"Unknown pipeline. Valid: {_PIPELINES}"}), 400
     dag = load_pipeline_dag(pipeline)
@@ -2889,7 +2788,7 @@ def auditor_pipeline_status(pipeline):
 @app.route("/auditor/pipeline/<pipeline>/reset", methods=["POST"])
 def auditor_pipeline_reset(pipeline):
     """Reset a pipeline DAG to empty and re-populate with dummy data."""
-    from .swarm_auditor import PipelineDAG, save_pipeline_dag, populate_dummy_data
+    from sentinel.swarm_auditor import PipelineDAG, save_pipeline_dag, populate_dummy_data
     if pipeline not in _PIPELINES:
         return jsonify({"error": f"Unknown pipeline. Valid: {_PIPELINES}"}), 400
     save_pipeline_dag(PipelineDAG(pipeline=pipeline))
@@ -2901,7 +2800,7 @@ def auditor_pipeline_reset(pipeline):
 @app.route("/auditor/pipeline/<pipeline>/add-node", methods=["POST"])
 def auditor_add_node(pipeline):
     """Add a node to a pipeline DAG."""
-    from .swarm_auditor import load_pipeline_dag, save_pipeline_dag, DAGNode
+    from sentinel.swarm_auditor import load_pipeline_dag, save_pipeline_dag, DAGNode
     import uuid as _uuid
     if pipeline not in _PIPELINES:
         return jsonify({"error": f"Unknown pipeline"}), 400
@@ -2918,7 +2817,7 @@ def auditor_add_node(pipeline):
 @app.route("/auditor/pipeline/<pipeline>/add-edge", methods=["POST"])
 def auditor_add_edge(pipeline):
     """Add an edge to a pipeline DAG."""
-    from .swarm_auditor import load_pipeline_dag, save_pipeline_dag, DAGEdge
+    from sentinel.swarm_auditor import load_pipeline_dag, save_pipeline_dag, DAGEdge
     if pipeline not in _PIPELINES:
         return jsonify({"error": f"Unknown pipeline"}), 400
     d = request.get_json() or {}
@@ -2937,7 +2836,7 @@ def auditor_add_edge(pipeline):
 @app.route("/auditor/populate-dummy", methods=["POST"])
 def auditor_populate_dummy():
     """Re-populate all pipelines with representative dummy data."""
-    from .swarm_auditor import populate_dummy_data
+    from sentinel.swarm_auditor import populate_dummy_data
     populate_dummy_data()
     return jsonify({"status": "dummy data populated", "pipelines": _PIPELINES})
 
@@ -2945,7 +2844,7 @@ def auditor_populate_dummy():
 @app.route("/auditor/stats", methods=["GET"])
 def auditor_stats():
     """Aggregated auditor statistics."""
-    from .swarm_auditor import _ledger
+    from sentinel.swarm_auditor import _ledger
     intact, checked = _ledger.verify_integrity()
     return jsonify({
         "pipelines":        _PIPELINES,
@@ -3008,7 +2907,7 @@ def swarm_aggregate_stats():
 @app.route("/swarm/immortality/verify", methods=["GET"])
 def swarm_immortality_verify():
     """Verify the immortality pipeline DAG + ledger chain integrity."""
-    from .swarm_auditor import load_pipeline_dag, _ledger
+    from sentinel.swarm_auditor import load_pipeline_dag, _ledger
     dag   = load_pipeline_dag("immortality")
     intact, checked = _ledger.verify_integrity()
     return jsonify({
@@ -3047,9 +2946,9 @@ def immortality_force_cycle():
 # v4.5 — SWARM IMMORTALITY KERNEL (Module 33 + 33a + 33b)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-from .swarm_immortality_kernel import get_immortality_kernel as _get_kernel
-from .swarm_soul_mirror import SwarmSoulMirror as _SoulMirror
-from .evolution_memory_vault import EvolutionMemoryVault as _EvolutionVault
+from sentinel.swarm_immortality_kernel import get_immortality_kernel as _get_kernel
+from sentinel.swarm_soul_mirror import SwarmSoulMirror as _SoulMirror
+from sentinel.evolution_memory_vault import EvolutionMemoryVault as _EvolutionVault
 
 # Shared kernel singleton for this process
 _kernel = _get_kernel()
@@ -3261,8 +3160,8 @@ def evolution_vault_all_events():
 # ═══════════════════════════════════════════════════════════════════════════════
 
 from .system_scout    import SystemScout    as _SystemScout
-from .repo_intelligence import RepoIntelligence as _RepoIntel
-from .installer_agent import InstallerAgent as _InstallerAgent, InstallMode as _InstallMode
+from sentinel.repo_intelligence import RepoIntelligence as _RepoIntel
+from sentinel.installer_agent import InstallerAgent as _InstallerAgent, InstallMode as _InstallMode
 from .advisor_api     import KISWARMAdvisor as _KISWARMAdvisor
 
 # Shared singletons
@@ -3523,9 +3422,9 @@ def _get_ark():
     global _ark, _ark_manager, _ark_transfer
     if _ark is None:
         try:
-            from .ark.software_ark import SoftwareArk
+            from sentinel.ark.software_ark import SoftwareArk
             from .ark.ark_manager  import ArkManager
-            from .ark.ark_transfer import ArkTransfer
+            from sentinel.ark.ark_transfer import ArkTransfer
             _ark          = SoftwareArk()
             _ark_manager  = ArkManager(ark=_ark, offline=bool(_os.environ.get("KISWARM_OFFLINE")))
             _ark_transfer = ArkTransfer(ark=_ark)
@@ -3597,7 +3496,7 @@ def ark_integrity():
 
 @app.route("/ark/bootstrap", methods=["POST"])
 def ark_bootstrap():
-    from .ark.bootstrap_engine import BootstrapEngine
+    from sentinel.ark.bootstrap_engine import BootstrapEngine
     ark, _, _ = _get_ark()
     if not ark:
         return jsonify({"error": "Ark not initialized"}), 503
@@ -3639,7 +3538,7 @@ def ark_transfer_pull():
 
 @app.route("/ark/generate-script", methods=["POST"])
 def ark_generate_script():
-    from .ark.bootstrap_engine import BootstrapEngine
+    from sentinel.ark.bootstrap_engine import BootstrapEngine
     ark, _, _ = _get_ark()
     output = _os.path.expanduser("~/KISWARM/.ark/script/bootstrap_offline.sh")
     try:
@@ -3667,9 +3566,9 @@ def _get_ark():
     global _ark_inst, _ark_mgr_inst, _ark_xfr_inst
     if _ark_inst is None:
         try:
-            from .ark.software_ark import SoftwareArk
+            from sentinel.ark.software_ark import SoftwareArk
             from .ark.ark_manager  import ArkManager
-            from .ark.ark_transfer import ArkTransfer
+            from sentinel.ark.ark_transfer import ArkTransfer
             _ark_inst     = SoftwareArk()
             _ark_mgr_inst = ArkManager(ark=_ark_inst)
             _ark_xfr_inst = ArkTransfer(ark=_ark_inst)
@@ -3688,7 +3587,7 @@ def _get_mesh():
     if _mesh_peer is None:
         try:
             from .swarm_peer      import SwarmPeer
-            from .gossip_protocol import GossipProtocol
+            from sentinel.gossip_protocol import GossipProtocol
             from .peer_discovery  import PeerDiscovery
             import platform
             _mesh_gossip    = GossipProtocol(node_id="sentinel-api")
@@ -3789,7 +3688,7 @@ def mesh_sync():
         results["p2p"] = {"error": "Mesh not available"}
     # GitHub track
     try:
-        from .feedback_channel import FeedbackChannel
+        from sentinel.feedback_channel import FeedbackChannel
         ch = FeedbackChannel()
         fixes = ch.load_known_fixes(force_refresh=True)
         results["github"] = {"fixes_loaded": len(fixes)}
@@ -3801,15 +3700,15 @@ def mesh_sync():
 
 
 def _get_collector():
-    from .experience_collector import get_collector
+    from sentinel.experience_collector import get_collector
     return get_collector()
 
 def _get_channel():
-    from .feedback_channel import FeedbackChannel
+    from sentinel.feedback_channel import FeedbackChannel
     return FeedbackChannel()
 
 def _get_sysadmin():
-    from .sysadmin_agent import SysAdminAgent
+    from sentinel.sysadmin_agent import SysAdminAgent
     return SysAdminAgent(auto_report=False)
 
 
@@ -3911,7 +3810,7 @@ def sysadmin_heal():
 
 @app.route("/sysadmin/quick-heal", methods=["POST"])
 def sysadmin_quick_heal():
-    from .sysadmin_agent import quick_heal
+    from sentinel.sysadmin_agent import quick_heal
     return jsonify(quick_heal())
 
 
