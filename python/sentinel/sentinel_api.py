@@ -2149,7 +2149,414 @@ def integration_initialize():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# SECTION 16: MAIN ENTRY POINT
+# SECTION 15: ENHANCED SELF-HEALING AUDITOR ENDPOINTS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_auditor = None
+_persistent_memory = None
+
+def _get_auditor():
+    """Lazy-load the enhanced auditor."""
+    global _auditor
+    if _auditor is None:
+        try:
+            from sentinel.swarm_auditor_enhanced import SwarmAuditorEnhanced
+            _auditor = SwarmAuditorEnhanced()
+        except ImportError as e:
+            logger.warning(f"Enhanced auditor not available: {e}")
+    return _auditor
+
+def _get_persistent_memory():
+    """Lazy-load the persistent memory."""
+    global _persistent_memory
+    if _persistent_memory is None:
+        try:
+            from sentinel.persistent_memory import get_memory
+            _persistent_memory = get_memory()
+        except ImportError as e:
+            logger.warning(f"Persistent memory not available: {e}")
+    return _persistent_memory
+
+
+@app.route("/auditor/run", methods=["POST"])
+def auditor_run():
+    """Run a comprehensive system audit with auto-detection."""
+    auditor = _get_auditor()
+    if auditor is None:
+        return jsonify({
+            "status": "error",
+            "error": "Enhanced auditor not initialized"
+        }), 503
+    
+    data = request.get_json() or {}
+    run_tests = bool(data.get("run_tests", False))
+    validate_api = bool(data.get("validate_api", True))
+    
+    try:
+        report = auditor.run_full_audit(run_tests=run_tests, validate_api=validate_api)
+        return jsonify({
+            "status": "success",
+            "timestamp": report.timestamp,
+            "total_issues": report.total_issues,
+            "critical_issues": report.critical_issues,
+            "warnings": report.warnings,
+            "health_score": report.health_score,
+            "property_mismatches": len(report.property_mismatches),
+            "api_inconsistencies": len(report.api_inconsistencies),
+            "module_load_issues": len(report.module_load_issues),
+            "ciec_pipeline_status": report.ciec_pipeline_status,
+            "knowledge_retention_status": report.knowledge_retention_status,
+            "auto_repairs_applied": report.auto_repairs_applied,
+            "test_results": report.test_results,
+        })
+    except Exception as e:
+        logger.error(f"Audit failed: {e}")
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/auditor/quick-check")
+def auditor_quick_check():
+    """Run a quick health check without full audit."""
+    auditor = _get_auditor()
+    if auditor is None:
+        return jsonify({
+            "status": "error",
+            "error": "Enhanced auditor not initialized"
+        }), 503
+    
+    try:
+        result = auditor.quick_health_check()
+        return jsonify({"status": "success", "result": result})
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/auditor/property-mismatches")
+def auditor_property_mismatches():
+    """Get detected property/method mismatches."""
+    auditor = _get_auditor()
+    if auditor is None:
+        return jsonify({"status": "error", "error": "Auditor not initialized"}), 503
+    
+    try:
+        mismatches = auditor.detect_property_mismatches()
+        return jsonify({
+            "status": "success",
+            "total": len(mismatches),
+            "mismatches": [{
+                "module": m.module,
+                "class_name": m.class_name,
+                "expected_member": m.expected_member,
+                "actual_type": m.actual_type,
+                "severity": m.severity,
+                "suggestion": m.suggestion,
+            } for m in mismatches]
+        })
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/auditor/ciec-pipeline")
+def auditor_ciec_pipeline():
+    """Verify CIEC pipeline integrations."""
+    auditor = _get_auditor()
+    if auditor is None:
+        return jsonify({"status": "error", "error": "Auditor not initialized"}), 503
+    
+    try:
+        status = auditor.verify_ciec_pipeline()
+        all_connected = all(status.values())
+        return jsonify({
+            "status": "success",
+            "all_connected": all_connected,
+            "pipeline_status": status,
+        })
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/auditor/module-load-issues")
+def auditor_module_load_issues():
+    """Get module loading issues."""
+    auditor = _get_auditor()
+    if auditor is None:
+        return jsonify({"status": "error", "error": "Auditor not initialized"}), 503
+    
+    try:
+        issues = auditor.scan_all_modules()
+        return jsonify({
+            "status": "success",
+            "total": len(issues),
+            "issues": [{
+                "module_name": i.module_name,
+                "error_type": i.error_type,
+                "error_message": i.error_message,
+                "severity": i.severity,
+            } for i in issues]
+        })
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# SECTION 16: PERSISTENT KNOWLEDGE MEMORY ENDPOINTS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.route("/memory/store", methods=["POST"])
+@validate_json("content")
+def memory_store():
+    """Store knowledge with automatic embedding."""
+    memory = _get_persistent_memory()
+    if memory is None:
+        return jsonify({
+            "status": "error",
+            "error": "Persistent memory not initialized"
+        }), 503
+    
+    data = request.get_json()
+    try:
+        entry = memory.store(
+            content=data["content"],
+            source=data.get("source", "api"),
+            metadata=data.get("metadata"),
+            tags=data.get("tags"),
+        )
+        return jsonify({
+            "status": "success",
+            "id": entry.id,
+            "created_at": entry.created_at,
+        })
+    except Exception as e:
+        logger.error(f"Memory store failed: {e}")
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/memory/search")
+def memory_search():
+    """Search knowledge with semantic similarity."""
+    memory = _get_persistent_memory()
+    if memory is None:
+        return jsonify({"status": "error", "error": "Persistent memory not initialized"}), 503
+    
+    query = request.args.get("q", "").strip()
+    top_k = safe_int(request.args.get("top_k"), 5, 1, 100)
+    
+    if not query:
+        return jsonify({"status": "error", "error": "q parameter required"}), 400
+    
+    try:
+        results = memory.search(query, top_k=top_k)
+        return jsonify({
+            "status": "success",
+            "query": query,
+            "total": len(results),
+            "results": [{
+                "id": r.entry.id,
+                "content": r.entry.content[:500] + "..." if len(r.entry.content) > 500 else r.entry.content,
+                "source": r.entry.source,
+                "score": round(r.score, 4),
+                "created_at": r.entry.created_at,
+            } for r in results]
+        })
+    except Exception as e:
+        logger.error(f"Memory search failed: {e}")
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/memory/status")
+def memory_status():
+    """Get persistent memory status."""
+    memory = _get_persistent_memory()
+    if memory is None:
+        return jsonify({
+            "status": "degraded",
+            "error": "Persistent memory not available",
+            "fallback": "In-memory only"
+        })
+    
+    try:
+        return jsonify({
+            "status": "success",
+            "entry_count": memory.entry_count,
+            "has_embeddings": memory.has_embeddings,
+            "backend_info": memory.backend_info,
+        })
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/memory/get/<entry_id>")
+def memory_get(entry_id: str):
+    """Get a specific memory entry."""
+    memory = _get_persistent_memory()
+    if memory is None:
+        return jsonify({"status": "error", "error": "Memory not initialized"}), 503
+    
+    try:
+        entry = memory.get(entry_id)
+        if entry is None:
+            return jsonify({"status": "error", "error": "Entry not found"}), 404
+        return jsonify({
+            "status": "success",
+            "entry": entry.to_dict()
+        })
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/memory/delete/<entry_id>", methods=["DELETE"])
+def memory_delete(entry_id: str):
+    """Delete a memory entry."""
+    memory = _get_persistent_memory()
+    if memory is None:
+        return jsonify({"status": "error", "error": "Memory not initialized"}), 503
+    
+    try:
+        deleted = memory.delete(entry_id)
+        return jsonify({
+            "status": "success" if deleted else "not_found",
+            "id": entry_id,
+            "deleted": deleted
+        })
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/memory/clear", methods=["POST"])
+def memory_clear():
+    """Clear all memory entries."""
+    memory = _get_persistent_memory()
+    if memory is None:
+        return jsonify({"status": "error", "error": "Memory not initialized"}), 503
+    
+    try:
+        memory.clear()
+        return jsonify({"status": "success", "message": "All memory cleared"})
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# SECTION 17: CIEC PIPELINE INTEGRATION ENDPOINTS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.route("/ciec/status")
+def ciec_status():
+    """Get overall CIEC pipeline status."""
+    try:
+        # Check each CIEC component
+        components = {}
+        
+        # PLC Parser
+        try:
+            from sentinel.plc_parser import PLCSemanticParser
+            parser = PLCSemanticParser()
+            components["plc_parser"] = {"status": "ok"}
+        except Exception as e:
+            components["plc_parser"] = {"status": "error", "error": str(e)}
+        
+        # SCADA Observer
+        try:
+            from sentinel.scada_observer import SCADAObserver
+            observer = SCADAObserver()
+            components["scada_observer"] = {"status": "ok"}
+        except Exception as e:
+            components["scada_observer"] = {"status": "error", "error": str(e)}
+        
+        # Physics Twin
+        try:
+            from sentinel.physics_twin import PhysicsTwin
+            twin = PhysicsTwin()
+            components["physics_twin"] = {"status": "ok"}
+        except Exception as e:
+            components["physics_twin"] = {"status": "error", "error": str(e)}
+        
+        # Rule Engine
+        try:
+            from sentinel.rule_engine import RuleConstraintEngine
+            engine = RuleConstraintEngine()
+            components["rule_engine"] = {"status": "ok", "constraints": len(engine._constraints) if hasattr(engine, '_constraints') else 10}
+        except Exception as e:
+            components["rule_engine"] = {"status": "error", "error": str(e)}
+        
+        # Knowledge Graph
+        try:
+            from sentinel.knowledge_graph import KnowledgeGraph
+            kg = KnowledgeGraph()
+            components["knowledge_graph"] = {"status": "ok"}
+        except Exception as e:
+            components["knowledge_graph"] = {"status": "error", "error": str(e)}
+        
+        # Actor-Critic RL
+        try:
+            from sentinel.actor_critic import IndustrialActorCritic
+            ac = IndustrialActorCritic(state_dim=32)
+            components["actor_critic"] = {"status": "ok"}
+        except Exception as e:
+            components["actor_critic"] = {"status": "error", "error": str(e)}
+        
+        all_ok = all(c.get("status") == "ok" for c in components.values())
+        
+        return jsonify({
+            "status": "success",
+            "overall": "operational" if all_ok else "degraded",
+            "components": components,
+        })
+        
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+@app.route("/ciec/pipeline-run", methods=["POST"])
+def ciec_pipeline_run():
+    """Execute a full CIEC pipeline cycle."""
+    data = request.get_json() or {}
+    results = {}
+    
+    try:
+        # Step 1: Parse PLC (if source provided)
+        if "plc_source" in data:
+            from sentinel.plc_parser import PLCSemanticParser
+            parser = PLCSemanticParser()
+            results["plc_parse"] = parser.parse(data["plc_source"], data.get("program_name", "Main"))
+        
+        # Step 2: Validate constraints
+        if "action" in data:
+            from sentinel.rule_engine import RuleConstraintEngine
+            engine = RuleConstraintEngine()
+            results["constraint_validation"] = engine.validate(data.get("state", {}), data["action"]).__dict__
+        
+        # Step 3: Get RL action
+        if data.get("get_action"):
+            from sentinel.actor_critic import IndustrialActorCritic
+            ac = IndustrialActorCritic(state_dim=32)
+            state = data.get("state_vector", [0.1] * 32)
+            action, info = ac.select_action(state)
+            results["rl_action"] = action
+            results["rl_info"] = info
+        
+        # Step 4: Evaluate in twin
+        if "mutation_params" in data:
+            from sentinel.physics_twin import PhysicsTwin
+            twin = PhysicsTwin()
+            promote, metrics = twin.evaluate_mutation(data["mutation_params"])
+            results["twin_evaluation"] = {
+                "promoted": promote,
+                "metrics": metrics,
+            }
+        
+        return jsonify({
+            "status": "success",
+            "results": results,
+        })
+        
+    except Exception as e:
+        logger.error(f"CIEC pipeline error: {e}")
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# SECTION 18: MAIN ENTRY POINT
 # ═══════════════════════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":

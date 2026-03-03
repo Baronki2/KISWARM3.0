@@ -49,6 +49,14 @@ class InstallMode(str, Enum):
     DRY_RUN = "dry_run"
     GUIDED  = "guided"
     AUTO    = "auto"
+    COLLABORATIVE = "collaborative"  # NEW: Work with target environment AI
+
+
+class CollaborativeRole(str, Enum):
+    """Role in collaborative installation."""
+    LEAD = "lead"          # This agent leads the installation
+    ASSIST = "assist"      # This agent assists target environment AI
+    PEER = "peer"          # Peer-to-peer collaboration
 
 
 class InstallState(str, Enum):
@@ -89,6 +97,8 @@ class InstallReport:
     warnings:     List[str]
     post_checks:  Dict[str, bool]
     error:        Optional[str] = None
+    # NEW: Collaborative mode fields
+    collaborative_info: Dict[str, Any] = field(default_factory=dict)
 
     def success(self) -> bool:
         return self.state == InstallState.DONE
@@ -433,6 +443,285 @@ class InstallerAgent:
         """Just run the scout — no installation."""
         from .system_scout import SystemScout
         return SystemScout().full_scan().to_dict()
+
+    # ═══════════════════════════════════════════════════════════════════════════════
+    # COLLABORATIVE MODE (v4.9) — AI-to-AI Installation
+    # ═══════════════════════════════════════════════════════════════════════════════
+
+    def run_collaborative(
+        self,
+        role: CollaborativeRole = CollaborativeRole.LEAD,
+        target_ai_endpoint: str = None,
+        target_ai_capabilities: Dict[str, Any] = None,
+        handshake_timeout_s: int = 30,
+    ) -> InstallReport:
+        """
+        Run installation in collaborative mode with another AI agent.
+        
+        This allows the KiInstall agent to:
+        a) Work alone (role=LEAD, no target_ai) — fully autonomous
+        b) Cooperate with target environment AI (role=ASSIST/PEER)
+        
+        Args:
+            role: LEAD (lead installation), ASSIST (help target AI), PEER (collaborate equally)
+            target_ai_endpoint: HTTP endpoint of target AI (e.g., "http://target:11436")
+            target_ai_capabilities: Known capabilities of target AI
+            handshake_timeout_s: Timeout for initial AI-to-AI handshake
+        
+        Returns:
+            InstallReport with collaborative_info populated
+        """
+        self.mode = InstallMode.COLLABORATIVE
+        self._started_at = time.time()
+        
+        collaborative_info = {
+            "role": role.value,
+            "target_ai_endpoint": target_ai_endpoint,
+            "target_ai_capabilities": target_ai_capabilities or {},
+            "handshake_status": "pending",
+            "delegated_steps": [],
+            "received_assistance": [],
+        }
+        
+        self._log("INFO", f"Collaborative installation — role: {role.value}")
+        
+        # If no target AI, work alone
+        if not target_ai_endpoint:
+            self._log("INFO", "No target AI specified — working autonomously")
+            report = self.run()
+            report.collaborative_info = collaborative_info
+            return report
+        
+        # Try to handshake with target AI
+        try:
+            import urllib.request
+            import urllib.error
+            import json
+            
+            self._log("INFO", f"Attempting handshake with {target_ai_endpoint}")
+            
+            # Send handshake request
+            handshake_data = json.dumps({
+                "action": "kiswarm_handshake",
+                "role": role.value,
+                "capabilities": {
+                    "can_install": True,
+                    "can_execute_commands": True,
+                    "has_system_access": True,
+                    "version": "4.9",
+                }
+            }).encode()
+            
+            req = urllib.request.Request(
+                f"{target_ai_endpoint}/collaborative/handshake",
+                data=handshake_data,
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            
+            with urllib.request.urlopen(req, timeout=handshake_timeout_s) as response:
+                result = json.loads(response.read().decode())
+                collaborative_info["handshake_status"] = "success"
+                collaborative_info["target_ai_capabilities"] = result.get("capabilities", {})
+                self._log("OK", f"Handshake successful — target AI: {result.get('agent', 'unknown')}")
+                
+        except urllib.error.URLError as e:
+            self._log("WARN", f"Handshake failed: {e} — falling back to autonomous mode")
+            collaborative_info["handshake_status"] = f"failed: {e}"
+            report = self.run()
+            report.collaborative_info = collaborative_info
+            return report
+        except Exception as e:
+            self._log("WARN", f"Handshake error: {e} — falling back to autonomous mode")
+            collaborative_info["handshake_status"] = f"error: {e}"
+            report = self.run()
+            report.collaborative_info = collaborative_info
+            return report
+        
+        # Execute based on role
+        if role == CollaborativeRole.LEAD:
+            # Lead the installation, delegate specific tasks to target AI
+            report = self._run_as_lead(target_ai_endpoint, collaborative_info)
+        elif role == CollaborativeRole.ASSIST:
+            # Assist target AI with its installation
+            report = self._run_as_assist(target_ai_endpoint, collaborative_info)
+        else:  # PEER
+            # Collaborate equally — share tasks
+            report = self._run_as_peer(target_ai_endpoint, collaborative_info)
+        
+        return report
+
+    def _run_as_lead(self, target_endpoint: str, collab_info: Dict) -> InstallReport:
+        """Lead the installation, delegating specific steps to target AI."""
+        self._log("INFO", "Running as LEAD — controlling installation")
+        
+        # Get system scan
+        from .system_scout import SystemScout
+        scout = SystemScout()
+        scout_report = scout.full_scan()
+        
+        # Generate plan
+        from .repo_intelligence import RepoIntelligence
+        intel = RepoIntelligence()
+        plan = intel.generate_install_plan(scout_report.to_dict())
+        
+        # Execute steps, delegating some to target AI
+        for step in plan.get("steps", []):
+            step_id = step["id"]
+            
+            # Decide which steps to delegate
+            delegate_to_target = self._should_delegate_step(step, collab_info.get("target_ai_capabilities", {}))
+            
+            if delegate_to_target:
+                result = self._delegate_step_to_target(target_endpoint, step, collab_info)
+            else:
+                result = self._run_with_retry(step["cmd"], step["title"], step_id)
+            
+            self._step_results.append(result)
+        
+        # Build final report
+        self.state = InstallState.DONE
+        return self._make_report(
+            scout_report.to_dict(), plan,
+            post_checks=self._post_install_checks()
+        )
+
+    def _run_as_assist(self, target_endpoint: str, collab_info: Dict) -> InstallReport:
+        """Assist target AI with its installation."""
+        self._log("INFO", "Running as ASSIST — helping target AI")
+        
+        # Wait for instructions from target AI
+        try:
+            import urllib.request
+            import json
+            
+            # Request task from target
+            req = urllib.request.Request(
+                f"{target_endpoint}/collaborative/request-task",
+                data=json.dumps({"agent": "kiswarm_installer", "version": "4.9"}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            
+            with urllib.request.urlopen(req, timeout=30) as response:
+                task = json.loads(response.read().decode())
+                
+            if task.get("action") == "execute":
+                result = self._run_with_retry(
+                    task["cmd"], task.get("title", "Delegated task"), 0
+                )
+                collab_info["received_assistance"].append(task["cmd"])
+                
+        except Exception as e:
+            self._log("WARN", f"Failed to get task from target: {e}")
+        
+        return self._make_report({}, {}, post_checks={})
+
+    def _run_as_peer(self, target_endpoint: str, collab_info: Dict) -> InstallReport:
+        """Collaborate as equal peer with target AI."""
+        self._log("INFO", "Running as PEER — collaborating equally")
+        
+        # Execute half the steps locally, delegate half to target
+        from .system_scout import SystemScout
+        from .repo_intelligence import RepoIntelligence
+        
+        scout = SystemScout()
+        scout_report = scout.full_scan()
+        intel = RepoIntelligence()
+        plan = intel.generate_install_plan(scout_report.to_dict())
+        
+        steps = plan.get("steps", [])
+        mid_point = len(steps) // 2
+        
+        # Execute first half locally
+        for step in steps[:mid_point]:
+            result = self._run_with_retry(step["cmd"], step["title"], step["id"])
+            self._step_results.append(result)
+        
+        # Delegate second half to target
+        for step in steps[mid_point:]:
+            result = self._delegate_step_to_target(target_endpoint, step, collab_info)
+            self._step_results.append(result)
+        
+        self.state = InstallState.DONE
+        return self._make_report(
+            scout_report.to_dict(), plan,
+            post_checks=self._post_install_checks()
+        )
+
+    def _should_delegate_step(self, step: Dict, target_capabilities: Dict) -> bool:
+        """Decide whether to delegate a step to target AI."""
+        # Delegate if target has the capability and it's safer
+        if target_capabilities.get("has_system_access"):
+            # Delegate system-level operations
+            if any(kw in step.get("cmd", "").lower() for kw in ["apt", "yum", "dnf", "systemctl"]):
+                return True
+        return False
+
+    def _delegate_step_to_target(self, endpoint: str, step: Dict, collab_info: Dict) -> StepResult:
+        """Delegate a step to the target AI."""
+        import urllib.request
+        import json
+        
+        try:
+            data = json.dumps({
+                "action": "execute",
+                "cmd": step["cmd"],
+                "title": step["title"],
+                "step_id": step["id"],
+            }).encode()
+            
+            req = urllib.request.Request(
+                f"{endpoint}/collaborative/execute",
+                data=data,
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            
+            with urllib.request.urlopen(req, timeout=300) as response:
+                result = json.loads(response.read().decode())
+            
+            collab_info["delegated_steps"].append(step["id"])
+            return StepResult(
+                step_id=step["id"],
+                title=step["title"],
+                cmd=step["cmd"],
+                success=result.get("success", False),
+                note=f"Delegated to target AI: {result.get('note', '')}"
+            )
+            
+        except Exception as e:
+            self._log("WARN", f"Delegation failed for step {step['id']}: {e}")
+            # Fall back to local execution
+            return self._run_with_retry(step["cmd"], step["title"], step["id"])
+
+    def generate_installation_manifest(self) -> Dict[str, Any]:
+        """
+        Generate a complete installation manifest that another AI can use.
+        This is useful for the collaborative mode where target AI needs full context.
+        """
+        from .system_scout import SystemScout
+        from .repo_intelligence import RepoIntelligence
+        
+        scout = SystemScout()
+        report = scout.full_scan()
+        intel = RepoIntelligence()
+        plan = intel.generate_install_plan(report.to_dict())
+        
+        return {
+            "version": "4.9",
+            "generated_at": datetime.now().isoformat() if 'datetime' in dir() else time.strftime("%Y-%m-%d %H:%M:%S"),
+            "system_requirements": {
+                "os": report.os_info,
+                "hardware": report.hardware,
+                "prerequisites": report.readiness_issues,
+            },
+            "installation_plan": plan,
+            "post_install_checks": list(self._post_install_checks().keys()),
+            "estimated_duration_min": plan.get("estimated_duration_min", 15),
+            "critical_steps": [1, 2, 3],  # Steps that must succeed
+            "optional_steps": [],  # Steps that can fail
+        }
 
 
 # ─────────────────────────────────────────────────────────────────────────────

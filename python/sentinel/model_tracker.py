@@ -1,9 +1,14 @@
 """
-KISWARM v2.2 — MODULE 3: MODEL PERFORMANCE TRACKER
-===================================================
+KISWARM v4.9 — MODULE 3: Model Performance Tracker
+====================================================
 Tracks per-model debate outcomes vs later validation results.
-Builds reliability scores for each Ollama model in the swarm —
-so the Swarm Debate Engine can weight votes by track record.
+Builds reliability scores for each Ollama model in the swarm.
+
+v4.9 Improvements:
+  • Consistent pathlib-based paths
+  • Reliable persistence with proper directory creation
+  • Auto-save on every update
+  • Recovery from corrupted files
 
 Metrics tracked per model:
   • Total debates participated in
@@ -14,27 +19,38 @@ Metrics tracked per model:
   • Calibration score (confidence vs accuracy)
 
 Author: KISWARM Project (Baron Marco Paolo Ialongo)
-Version: 2.2
+Version: 4.9
 """
 
 import json
 import logging
 import math
 import os
+import shutil
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from typing import Optional
+from pathlib import Path
+from typing import Optional, Dict, List
 
 logger = logging.getLogger("sentinel.tracker")
 
-KISWARM_HOME     = os.environ.get("KISWARM_HOME", os.path.expanduser("~"))
-KISWARM_DIR      = os.path.join(KISWARM_HOME, "KISWARM")
-TRACKER_STORE    = os.path.join(KISWARM_DIR, "model_performance.json")
+# ─────────────────────────────────────────────────────────────────────────────
+# PATH CONFIGURATION (consistent with sentinel_api.py)
+# ─────────────────────────────────────────────────────────────────────────────
+
+KISWARM_DIR = Path(os.environ.get("KISWARM_HOME", Path.home() / "kiswarm"))
+DATA_DIR = KISWARM_DIR / "data"
+TRACKER_STORE = DATA_DIR / "model_performance.json"
+BACKUP_DIR = DATA_DIR / "backups"
+
+# Ensure directories exist
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+BACKUP_DIR.mkdir(parents=True, exist_ok=True)
 
 # ELO constants
-ELO_K           = 32
-ELO_DEFAULT     = 1200.0
+ELO_K = 32
+ELO_DEFAULT = 1200.0
 
 
 # ── Data structures ───────────────────────────────────────────────────────────
@@ -42,17 +58,17 @@ ELO_DEFAULT     = 1200.0
 @dataclass
 class ModelRecord:
     """Per-model performance record."""
-    model_name:         str
-    elo_score:          float = ELO_DEFAULT
-    debates:            int   = 0
-    wins:               int   = 0        # voted with winning side
-    losses:             int   = 0
-    validated_correct:  int   = 0        # post-hoc external validation
-    validated_wrong:    int   = 0
-    votes_A:            int   = 0
-    votes_B:            int   = 0
-    votes_synthesis:    int   = 0
-    last_active:        float = field(default_factory=time.time)
+    model_name: str
+    elo_score: float = ELO_DEFAULT
+    debates: int = 0
+    wins: int = 0        # voted with winning side
+    losses: int = 0
+    validated_correct: int = 0   # post-hoc external validation
+    validated_wrong: int = 0
+    votes_A: int = 0
+    votes_B: int = 0
+    votes_synthesis: int = 0
+    last_active: float = field(default_factory=time.time)
 
     @property
     def win_rate(self) -> float:
@@ -73,35 +89,54 @@ class ModelRecord:
         elo_norm = max(0.0, min(1.0, (self.elo_score - 800) / 800))
         return round(0.6 * elo_norm + 0.4 * self.validation_accuracy, 3)
 
+    @property
+    def model_id(self) -> str:
+        """Alias for model_name for API compatibility."""
+        return self.model_name
+
+    @property
+    def elo(self) -> float:
+        """Alias for elo_score for API compatibility."""
+        return self.elo_score
+
+    @property
+    def total_debates(self) -> int:
+        """Alias for debates for API compatibility."""
+        return self.debates
+
     def to_dict(self) -> dict:
         d = asdict(self)
-        d["win_rate"]            = self.win_rate
+        d["win_rate"] = self.win_rate
         d["validation_accuracy"] = self.validation_accuracy
-        d["reliability_score"]   = self.reliability_score
+        d["reliability_score"] = self.reliability_score
+        # Add API-compatible aliases
+        d["model_id"] = self.model_name
+        d["elo"] = self.elo_score
+        d["total_debates"] = self.debates
         return d
 
 
 @dataclass
 class DebateEvent:
     """A single recorded debate event."""
-    debate_id:      str
-    query:          str
-    participating:  list[str]   # model names
-    votes:          dict        # {model: stance}
-    winner_stance:  str
-    timestamp:      float = field(default_factory=time.time)
-    validated:      Optional[bool] = None   # set later after external validation
-    validator:      Optional[str]  = None
+    debate_id: str
+    query: str
+    participating: List[str]   # model names
+    votes: Dict[str, str]      # {model: stance}
+    winner_stance: str
+    timestamp: float = field(default_factory=time.time)
+    validated: Optional[bool] = None   # set later after external validation
+    validator: Optional[str] = None
 
 
 @dataclass
 class LeaderboardEntry:
-    rank:              int
-    model:             str
-    elo:               float
-    reliability:       float
-    win_rate:          float
-    debates:           int
+    rank: int
+    model: str
+    elo: float
+    reliability: float
+    win_rate: float
+    debates: int
     validated_correct: int
 
 
@@ -128,44 +163,121 @@ class ModelPerformanceTracker:
         weights = tracker.get_vote_weights(["llama3:8b", "qwen2.5:7b"])
     """
 
-    def __init__(self, store_path: str = TRACKER_STORE):
-        self._store_path = store_path
-        self._models:  dict[str, ModelRecord]  = {}
-        self._debates: dict[str, DebateEvent]  = {}
+    def __init__(self, store_path: Path = TRACKER_STORE):
+        self._store_path = Path(store_path)
+        self._models: Dict[str, ModelRecord] = {}
+        self._debates: Dict[str, DebateEvent] = {}
+        self._dirty = False
         self._load()
 
     # ── Persistence ───────────────────────────────────────────────────────────
 
     def _load(self):
-        if os.path.exists(self._store_path):
+        """Load tracker data from disk with error recovery."""
+        if not self._store_path.exists():
+            logger.info("Tracker: No existing data file, starting fresh")
+            return
+
+        try:
+            raw = json.loads(self._store_path.read_text())
+            
+            for name, data in raw.get("models", {}).items():
+                # Filter out computed properties
+                d = {k: v for k, v in data.items()
+                     if k not in ("win_rate", "validation_accuracy", "reliability_score",
+                                  "model_id", "elo", "total_debates")}
+                try:
+                    self._models[name] = ModelRecord(**d)
+                except TypeError as e:
+                    logger.warning(f"Tracker: Invalid model record for {name}: {e}")
+
+            for did, data in raw.get("debates", {}).items():
+                try:
+                    self._debates[did] = DebateEvent(**data)
+                except TypeError as e:
+                    logger.warning(f"Tracker: Invalid debate record {did}: {e}")
+
+            logger.info(f"Tracker loaded: {len(self._models)} models, {len(self._debates)} debates")
+
+        except json.JSONDecodeError as exc:
+            logger.error(f"Tracker: Corrupted data file, attempting recovery: {exc}")
+            self._attempt_recovery()
+        except Exception as exc:
+            logger.warning(f"Tracker load failed: {exc}")
+
+    def _attempt_recovery(self):
+        """Attempt to recover data from backup or corrupted file."""
+        # Try backup first
+        backup_file = BACKUP_DIR / "model_performance_backup.json"
+        if backup_file.exists():
             try:
-                with open(self._store_path) as f:
-                    raw = json.load(f)
+                raw = json.loads(backup_file.read_text())
                 for name, data in raw.get("models", {}).items():
                     d = {k: v for k, v in data.items()
                          if k not in ("win_rate", "validation_accuracy", "reliability_score")}
                     self._models[name] = ModelRecord(**d)
-                for did, data in raw.get("debates", {}).items():
-                    self._debates[did] = DebateEvent(**data)
-                logger.info("Tracker loaded: %d models, %d debates", len(self._models), len(self._debates))
-            except (json.JSONDecodeError, TypeError, OSError) as exc:
-                logger.warning("Tracker load failed: %s", exc)
+                logger.info(f"Tracker: Recovered from backup: {len(self._models)} models")
+                self._dirty = True
+                return
+            except Exception as e:
+                logger.error(f"Tracker: Backup recovery failed: {e}")
+
+        # Try to salvage what we can from corrupted file
+        try:
+            content = self._store_path.read_text()
+            # Try to find valid JSON objects
+            import re
+            model_pattern = r'"([^"]+)":\s*\{[^}]*"elo_score":\s*([0-9.]+)'
+            for match in re.finditer(model_pattern, content):
+                name = match.group(1)
+                elo = float(match.group(2))
+                self._models[name] = ModelRecord(model_name=name, elo_score=elo)
+                logger.info(f"Tracker: Recovered model {name} with elo {elo}")
+        except Exception as e:
+            logger.error(f"Tracker: Recovery failed completely: {e}")
 
     def _save(self):
+        """Save tracker data to disk with backup."""
+        if not self._dirty and not self._models:
+            return
+
         try:
-            os.makedirs(os.path.dirname(self._store_path), exist_ok=True)
+            # Ensure directory exists
+            self._store_path.parent.mkdir(parents=True, exist_ok=True)
+
+            # Create backup before overwriting
+            if self._store_path.exists():
+                backup_file = BACKUP_DIR / f"model_performance_{int(time.time())}.json"
+                try:
+                    shutil.copy(self._store_path, backup_file)
+                    # Keep only last 5 backups
+                    backups = sorted(BACKUP_DIR.glob("model_performance_*.json"))
+                    for old_backup in backups[:-5]:
+                        old_backup.unlink()
+                except Exception as e:
+                    logger.warning(f"Tracker: Could not create backup: {e}")
+
             payload = {
-                "models":  {n: r.to_dict() for n, r in self._models.items()},
+                "version": "4.9",
+                "saved_at": datetime.now().isoformat(),
+                "models": {n: r.to_dict() for n, r in self._models.items()},
                 "debates": {d: asdict(e) for d, e in self._debates.items()},
             }
-            with open(self._store_path, "w") as f:
-                json.dump(payload, f, indent=2)
+
+            # Write to temp file first, then rename (atomic)
+            temp_path = self._store_path.with_suffix(".tmp")
+            temp_path.write_text(json.dumps(payload, indent=2))
+            temp_path.rename(self._store_path)
+
+            self._dirty = False
+
         except OSError as exc:
-            logger.error("Tracker save failed: %s", exc)
+            logger.error(f"Tracker save failed: {exc}")
 
     def _ensure_model(self, name: str) -> ModelRecord:
         if name not in self._models:
             self._models[name] = ModelRecord(model_name=name)
+            self._dirty = True
         return self._models[name]
 
     # ── ELO update ────────────────────────────────────────────────────────────
@@ -182,11 +294,11 @@ class ModelPerformanceTracker:
 
     def record_debate(
         self,
-        debate_id:     str,
-        query:         str,
-        votes:         dict[str, str],      # {model_name: "A"|"B"|"SYNTHESIS"}
+        debate_id: str,
+        query: str,
+        votes: Dict[str, str],      # {model_name: "A"|"B"|"SYNTHESIS"}
         winner_stance: str,
-    ) -> dict[str, float]:
+    ) -> Dict[str, float]:
         """
         Record a completed debate and update all participating model scores.
 
@@ -200,9 +312,10 @@ class ModelPerformanceTracker:
             winner_stance=winner_stance,
         )
         self._debates[debate_id] = event
+        self._dirty = True
 
-        winners  = [m for m, v in votes.items() if v == winner_stance]
-        losers   = [m for m, v in votes.items() if v != winner_stance]
+        winners = [m for m, v in votes.items() if v == winner_stance]
+        losers = [m for m, v in votes.items() if v != winner_stance]
 
         # ELO update: winners vs losers pairwise
         for w in winners:
@@ -242,9 +355,9 @@ class ModelPerformanceTracker:
 
     def validate_debate(
         self,
-        debate_id:  str,
-        correct:    bool,
-        validator:  str = "unknown",
+        debate_id: str,
+        correct: bool,
+        validator: str = "unknown",
     ):
         """
         Post-hoc validation: was the winning stance actually correct?
@@ -257,9 +370,10 @@ class ModelPerformanceTracker:
         event = self._debates[debate_id]
         event.validated = correct
         event.validator = validator
+        self._dirty = True
 
         winning_voters = [m for m, v in event.votes.items() if v == event.winner_stance]
-        losing_voters  = [m for m, v in event.votes.items() if v != event.winner_stance]
+        losing_voters = [m for m, v in event.votes.items() if v != event.winner_stance]
 
         for model in winning_voters:
             rec = self._ensure_model(model)
@@ -279,7 +393,7 @@ class ModelPerformanceTracker:
         self._save()
         logger.info("Validated debate %s: correct=%s | validator=%s", debate_id, correct, validator)
 
-    def get_vote_weights(self, models: list[str]) -> dict[str, float]:
+    def get_vote_weights(self, models: List[str]) -> Dict[str, float]:
         """
         Return reliability-based vote weights for a list of models.
         Weights are normalised to sum to 1.0.
@@ -293,7 +407,7 @@ class ModelPerformanceTracker:
         total = sum(raw.values()) or 1.0
         return {m: round(w / total, 4) for m, w in raw.items()}
 
-    def get_leaderboard(self, top_k: int = 10) -> list[LeaderboardEntry]:
+    def get_leaderboard(self, top_k: int = 10) -> List[LeaderboardEntry]:
         """Return top-k models ranked by reliability score."""
         ranked = sorted(
             self._models.values(),
@@ -314,9 +428,25 @@ class ModelPerformanceTracker:
             for i, rec in enumerate(ranked)
         ]
 
+    def get_model(self, model: str) -> Optional[ModelRecord]:
+        """Get a specific model's record."""
+        return self._models.get(model)
+
     def get_model_stats(self, model: str) -> Optional[dict]:
+        """Get stats for a specific model."""
         rec = self._models.get(model)
         return rec.to_dict() if rec else None
 
-    def all_stats(self) -> list[dict]:
+    def all_stats(self) -> List[dict]:
+        """Get stats for all models."""
         return [rec.to_dict() for rec in self._models.values()]
+
+    def force_save(self):
+        """Force save current state."""
+        self._dirty = True
+        self._save()
+
+    @property
+    def size(self) -> int:
+        """Number of tracked models."""
+        return len(self._models)
