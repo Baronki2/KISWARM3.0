@@ -1986,7 +1986,170 @@ def sysadmin_quick_heal():
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# SECTION 15: MAIN ENTRY POINT
+# SECTION 15: INTEGRATION ORCHESTRATOR (v4.9)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+try:
+    from sentinel.integration_orchestrator import (
+        SelfHealingDetector,
+        CIECPipelineConnector,
+        KnowledgeRetentionManager,
+        run_startup_diagnostics,
+        get_detector,
+        get_connector,
+        get_retention,
+    )
+    INTEGRATION_LOADED = True
+    _integration_detector = get_detector()
+    _integration_connector = get_connector()
+    _integration_retention = get_retention()
+except ImportError as e:
+    logger.warning(f"Integration orchestrator not available: {e}")
+    INTEGRATION_LOADED = False
+    _integration_detector = None
+    _integration_connector = None
+    _integration_retention = None
+
+
+@app.route("/integration/diagnostics")
+def integration_diagnostics():
+    """Run comprehensive startup diagnostics including bug detection."""
+    if not INTEGRATION_LOADED:
+        return jsonify({"status": "error", "error": "Integration module not available"}), 503
+    
+    return jsonify(run_startup_diagnostics(app))
+
+
+@app.route("/integration/bugs")
+def integration_bugs():
+    """Get detected bugs in the codebase."""
+    if not INTEGRATION_LOADED or _integration_detector is None:
+        return jsonify({"status": "error", "error": "Bug detector not available"}), 503
+    
+    bugs = _integration_detector.scan_all_modules()
+    return jsonify(_integration_detector.get_bug_report())
+
+
+@app.route("/integration/pipeline-status")
+def integration_pipeline_status():
+    """Get CIEC pipeline connection status."""
+    if not INTEGRATION_LOADED or _integration_connector is None:
+        return jsonify({"status": "error", "error": "Pipeline connector not available"}), 503
+    
+    return jsonify(_integration_connector.get_pipeline_status())
+
+
+@app.route("/integration/plc-to-kg", methods=["POST"])
+@validate_json("source")
+def integration_plc_to_kg():
+    """Sync PLC parse results to Knowledge Graph."""
+    if not INTEGRATION_LOADED or _integration_connector is None:
+        return jsonify({"status": "error", "error": "Pipeline connector not available"}), 503
+    
+    d = request.get_json()
+    return jsonify(_integration_connector.sync_plc_to_knowledge_graph(
+        d["source"],
+        d.get("program_name", "unknown")
+    ))
+
+
+@app.route("/integration/scada-to-rl")
+def integration_scada_to_rl():
+    """Build RL state from SCADA observations."""
+    if not INTEGRATION_LOADED or _integration_connector is None:
+        return jsonify({"status": "error", "error": "Pipeline connector not available"}), 503
+    
+    return jsonify(_integration_connector.get_rl_state_from_scada())
+
+
+@app.route("/integration/validate-deployment", methods=["POST"])
+def integration_validate_deployment():
+    """Validate mutation parameters before deployment."""
+    if not INTEGRATION_LOADED or _integration_connector is None:
+        return jsonify({"status": "error", "error": "Pipeline connector not available"}), 503
+    
+    d = request.get_json() or {}
+    return jsonify(_integration_connector.validate_deployment(
+        d.get("params", {}),
+        d.get("n_scenarios", 10)
+    ))
+
+
+@app.route("/integration/cross-project-patterns")
+def integration_cross_project_patterns():
+    """Find recurring patterns across projects."""
+    if not INTEGRATION_LOADED or _integration_connector is None:
+        return jsonify({"status": "error", "error": "Pipeline connector not available"}), 503
+    
+    return jsonify(_integration_connector.find_cross_project_patterns())
+
+
+@app.route("/integration/knowledge/store", methods=["POST"])
+@validate_json("query", "content")
+def integration_knowledge_store():
+    """Store knowledge with proper embeddings."""
+    if not INTEGRATION_LOADED or _integration_retention is None:
+        return jsonify({"status": "error", "error": "Knowledge retention not available"}), 503
+    
+    d = request.get_json()
+    return jsonify(_integration_retention.store_knowledge(
+        d["query"],
+        d["content"],
+        d.get("metadata")
+    ))
+
+
+@app.route("/integration/knowledge/search")
+def integration_knowledge_search():
+    """Search stored knowledge semantically."""
+    if not INTEGRATION_LOADED or _integration_retention is None:
+        return jsonify({"status": "error", "error": "Knowledge retention not available"}), 503
+    
+    query = request.args.get("q", "")
+    top_k = safe_int(request.args.get("top_k"), 5, 1, 50)
+    
+    results = _integration_retention.search_knowledge(query, top_k)
+    return jsonify({
+        "status": "success",
+        "query": query,
+        "results": results,
+        "total": len(results)
+    })
+
+
+@app.route("/integration/knowledge/stats")
+def integration_knowledge_stats():
+    """Get knowledge retention statistics."""
+    if not INTEGRATION_LOADED or _integration_retention is None:
+        return jsonify({"status": "error", "error": "Knowledge retention not available"}), 503
+    
+    return jsonify(_integration_retention.get_stats())
+
+
+@app.route("/integration/initialize", methods=["POST"])
+def integration_initialize():
+    """Initialize all integration components."""
+    if not INTEGRATION_LOADED:
+        return jsonify({"status": "error", "error": "Integration module not available"}), 503
+    
+    results = {
+        "pipeline": _integration_connector.initialize() if _integration_connector else {},
+        "retention": _integration_retention.initialize() if _integration_retention else {},
+        "bugs": _integration_detector.scan_all_modules() if _integration_detector else [],
+    }
+    
+    return jsonify({
+        "status": "success",
+        "results": {
+            "pipeline_status": results["pipeline"],
+            "retention_status": results["retention"],
+            "bugs_found": len(results["bugs"]),
+        }
+    })
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# SECTION 16: MAIN ENTRY POINT
 # ═══════════════════════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":
